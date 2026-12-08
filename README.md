@@ -22,15 +22,18 @@ Given any Lean 4.36.0 `Statement.lean` + `Submission.lean`, `zk-nanoda`:
 
 - **Solana Mainnet PQ-Blake3 STARK Verifier Program (SBPFv3, `117,936 B` / `115.2 KB`, zero curves):**
   [`B81DC8zdH4oPUEAHBCEfySBhT2kQWKGinrCSmfwHizD9`](https://solscan.io/account/B81DC8zdH4oPUEAHBCEfySBhT2kQWKGinrCSmfwHizD9) (Upgrade tx: [`sp84mHM...4Kcx2`](https://solscan.io/tx/sp84mHMwEMP8BGnra9K5SxMzA2mKfjfZGCVyY9dJ19keU8aU4MNyaZ1uvtJ3ptr3EPYaX7gDM1tJqs2n3S4Kcx2), slot `478,971,471`)
-- **Cantor's Theorem (`15` decls, `6.77M` cycles, `0` axioms) — Verified LIVE on Solana Mainnet:**
+- **Cantor's Theorem (`15` decls, `6.77M` cycles, `0` axioms) — Verified LIVE on Solana Mainnet & Arweave Mainnet:**
   - `PqReceipt` PDA: [`2RctGzySrmVQTUzoH9vCb5jUskRotR2GQDy8BGg1JkVJ`](https://solscan.io/account/2RctGzySrmVQTUzoH9vCb5jUskRotR2GQDy8BGg1JkVJ) (slot `478,973,090`)
   - Finalize Tx: [`cQZBDeW...rhjgt`](https://solscan.io/tx/cQZBDeWJnaX1Dz6CTa7eVpiKBRZEcRC1rxGHWJnNFMHHCXpnFZrMVNibMeJHsLyZAyZ3mkTuZSVPF1DM4yrhjgt) · `1,617` txs · **`0.010765 SOL` net** · live Mainnet tamper rejection `0x50510026`
-- **Market `#3` (`Tighten Modulo Upper Bound`, `229` decls, `188.72M` cycles, `0` axioms) — Verified LIVE on Solana Mainnet:**
+  - Arweave 3-File `.tar.zst` Capsule (`4.3 KB`, BLAKE3 `0xd29d1613...595af3b`): [`gateway.irys.xyz/3M5XW1i5...rFgk`](https://gateway.irys.xyz/3M5XW1i5Ai8GaoEFy3f8ZXdm1SvFq5GzxkNPGVGNrFgk)
+- **Market `#3` (`Tighten Modulo Upper Bound`, `229` decls, `188.72M` cycles, `0` axioms) — Verified LIVE on Solana Mainnet & Arweave Mainnet:**
   - `PqReceipt` PDA: [`6cZjW2wHBUQkxNfWDmZhmsWBfXEdM7Uu4wEKZUbfJAVF`](https://solscan.io/account/6cZjW2wHBUQkxNfWDmZhmsWBfXEdM7Uu4wEKZUbfJAVF) (slot `478,974,629`)
   - Finalize Tx: [`2PAEedu...doi4C`](https://solscan.io/tx/2PAEeduXxZS8kdQHWo2wBXk2QyWXubxuZ4HHvC5QD2o7WfbJbwHRwGHZuVNaecevHxCchZWtU6YKLbf8uNcdoi4C) · `1,617` txs · **`0.010765 SOL` net** · live Mainnet tamper rejection `0x50510026`
-- **Market `#8` (`Constructive Discrete Logarithm Witness 5^k ≡ 8 mod 23`, `467` decls, `497.4M` cycles, `0`-axiom witness `mode=1`) — Verified LIVE on Solana Mainnet:**
+  - Arweave 3-File `.tar.zst` Capsule (`46.4 KB`, BLAKE3 `0x35a75c2e...601acedd`): [`gateway.irys.xyz/96ny9E94...RwTQ`](https://gateway.irys.xyz/96ny9E94yLDQCU4T6MpJaQFetgn3Mz12kfT7k7s5RwTQ)
+- **Market `#8` (`Constructive Discrete Logarithm Witness 5^k ≡ 8 mod 23`, `467` decls, `497.4M` cycles, `0`-axiom witness `mode=1`) — Verified LIVE on Solana Mainnet & Arweave Mainnet:**
   - `PqReceipt` PDA: [`BQpa4WPQ3QP7uTfyYVygVJy2w1sHGGW2j9XubFLBhbaA`](https://solscan.io/account/BQpa4WPQ3QP7uTfyYVygVJy2w1sHGGW2j9XubFLBhbaA) (slot `478,994,214`)
   - Finalize Tx: [`2b7Ko6v...kEiL`](https://solscan.io/tx/2b7Ko6vqMLUiGsNSWGaVgY8xmmu6iF3ewtVUiysVoNLAbQ2epFkx6z6TtyRNxuXcCyEL7yAUiHC7k8iMZomKkEiL) · `1,617` txs · **`0.010765 SOL` net** · live Mainnet tamper rejection `0x50510026`
+  - Arweave 3-File `.tar.zst` Capsule (`106.5 KB`, BLAKE3 `0x7c88401d...80c1b93`): [`gateway.irys.xyz/7dzMCfPG...fgFB`](https://gateway.irys.xyz/7dzMCfPGaoqBdZkSWZEa1WWmoDJ24MWcGFmwLYg2fgFB)
 
 ---
 
