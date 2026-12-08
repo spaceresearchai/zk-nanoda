@@ -5642,18 +5642,52 @@ name = "zk-nanoda-host"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bincode",
+ "blake3",
  "bs58",
  "clap",
  "hex",
  "nanoda_lib",
+ "rayon",
  "serde",
  "serde_json",
  "sha2",
+ "slop-air",
+ "slop-algebra",
+ "slop-alloc",
+ "slop-challenger",
+ "slop-commit",
+ "slop-futures",
+ "slop-koala-bear",
+ "slop-matrix",
+ "slop-merkle-tree",
+ "slop-primitives",
+ "slop-stacked",
+ "slop-symmetric",
+ "slop-tensor",
+ "slop-uni-stark",
  "sp1-build",
+ "sp1-core-machine",
+ "sp1-hypercube",
+ "sp1-primitives",
+ "sp1-prover",
+ "sp1-recursion-circuit",
+ "sp1-recursion-compiler",
+ "sp1-recursion-executor",
+ "sp1-recursion-machine",
  "sp1-sdk",
  "sp1-verifier",
  "tokio",
+ "zk-nanoda-pq-verifier",
  "zk-nanoda-shared",
+]
+
+[[package]]
+name = "zk-nanoda-pq-verifier"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "sha2",
 ]
 
 [[package]]

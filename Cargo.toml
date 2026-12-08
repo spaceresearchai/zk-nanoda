@@ -4,6 +4,7 @@ members = [
     "shared",
     "host",
     "solana-verifier",
+    "pq-solana-verifier",
 ]
 exclude = [
     "program",

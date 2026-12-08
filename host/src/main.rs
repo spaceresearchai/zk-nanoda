@@ -1,3 +1,5 @@
+mod pq_blake3;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -6,6 +8,7 @@ use std::time::Instant;
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand, ValueEnum};
 use nanoda_lib::zk_api::compute_statement_kernel_hash;
+use sp1_hypercube::prover::AirProver;
 use sp1_sdk::prelude::*;
 use sp1_sdk::{include_elf, Elf, ProverClient, SP1ProofWithPublicValues, SP1Stdin};
 use zk_nanoda_shared::{
@@ -32,7 +35,9 @@ enum ProofMode {
     Core,
     /// Recursively compressed constant-size post-quantum STARK.
     Compressed,
-    /// BN254 Groth16 SNARK wrapper (requires Docker/CUDA or SP1 Prover Network; verifies in ~270k CU on Solana).
+    /// Zero-curve, Post-Quantum Blake3 SP1 Hypercube STARK (native Solana `sol_blake3`, no BN254).
+    PqBlake3,
+    /// BN254 Groth16 SNARK wrapper (verifies in ~98k CU on Solana).
     Groth16,
 }
 
@@ -149,6 +154,56 @@ enum Commands {
         /// Optional expected solver pubkey (Base58 or 64-char hex)
         #[arg(long)]
         expected_solver: Option<String>,
+    },
+
+    /// Wrap an existing SP1 `--mode compressed` proof into a zero-curve Post-Quantum Blake3 STARK.
+    WrapPqBlake3 {
+        /// Path to saved SP1ProofWithPublicValues (`--mode compressed` .bin)
+        #[arg(long)]
+        compressed_proof: PathBuf,
+        /// Output path for serialized PqBlake3ProofBundle (.bin)
+        #[arg(long)]
+        out: PathBuf,
+        /// Optional JSON metrics & public values summary output path
+        #[arg(long)]
+        json_out: Option<PathBuf>,
+    },
+
+    /// Independently verify a saved zero-curve Post-Quantum Blake3 STARK proof (.bin).
+    VerifyPqBlake3 {
+        /// Path to saved PqBlake3ProofBundle (.bin)
+        #[arg(long)]
+        proof: PathBuf,
+        /// Optional expected statement_kernel_hash hex
+        #[arg(long)]
+        expected_statement_hash: Option<String>,
+        /// Optional expected bounty ID
+        #[arg(long)]
+        expected_bounty_id: Option<u64>,
+        /// Optional expected solver pubkey (Base58 or 64-char hex)
+        #[arg(long)]
+        expected_solver: Option<String>,
+    },
+
+    /// Export static `ShrinkAir` constraint DAG, interactions, and pinned VKs for the no_std Solana verifier.
+    ExportPqSpec {
+        /// Output Rust file path (e.g. pq-solana-verifier/src/shrink_spec.rs)
+        #[arg(long)]
+        out: PathBuf,
+        /// Optional sample PqBlake3ProofBundle (.bin) to print section byte sizes
+        #[arg(long)]
+        sample_proof: Option<PathBuf>,
+    },
+
+    /// Encode a PQ Blake3 proof into Solana SBF chunked instructions, run full no_std differential
+    /// verification + 18 adversarial tamper tests, and optionally save binary chunk stream.
+    ExportPqSolanaTxs {
+        /// Input PqBlake3ProofBundle (.bin)
+        #[arg(long)]
+        proof: PathBuf,
+        /// Optional output path for length-prefixed binary Solana chunks (.bin)
+        #[arg(long)]
+        out: Option<PathBuf>,
     },
 }
 
@@ -526,11 +581,68 @@ async fn main() -> Result<()> {
             let setup_secs = t_setup.elapsed().as_secs_f64();
             let vkey_hash = pk.verifying_key().bytes32();
 
+            if matches!(mode, ProofMode::PqBlake3) {
+                let t_prove = Instant::now();
+                let compressed = client.prove(&pk, stdin).compressed().await?;
+                let (pq_bundle, metrics) = pq_blake3::wrap_compressed_to_pq_blake3(&compressed).await?;
+                let prove_secs = t_prove.elapsed().as_secs_f64();
+
+                let pv = ZkNanodaPublicValues::from_bytes(&pq_bundle.public_values_bytes)
+                    .map_err(|e| anyhow::anyhow!(e))?;
+                pv.validate_invariants().map_err(|e| anyhow::anyhow!(e))?;
+
+                if let Some(parent) = out.parent() {
+                    if !parent.as_os_str().is_empty() {
+                        fs::create_dir_all(parent)?;
+                    }
+                }
+                let raw = bincode::serialize(&pq_bundle)?;
+                fs::write(&out, &raw)?;
+                println!("=== SP1 zk-nanoda PQ-BLAKE3 STARK GENERATED & VERIFIED (ZERO CURVES) ===");
+                println!("  sp1_vkey_hash:         {vkey_hash}");
+                println!("  pq_blake3_vk_hash:     {}", metrics.pq_vk_hash_hex);
+                println!("  ndjson_bytes:          {ndjson_len}");
+                println!("  riscv64_instructions:  {}", report.total_instruction_count());
+                println!("  total_prove_time_s:    {prove_secs:.3}");
+                println!("  pq_wrap_time_s:        {:.3}", metrics.prove_time_s);
+                println!("  pq_verify_time_ms:     {:.2}", metrics.verify_time_ms);
+                println!("  proof_file_bytes:      {}", raw.len());
+                println!("  proof_saved_to:        {}", out.display());
+                print_public_values(&pv);
+                if let Some(json_path) = json_out {
+                    let summary = serde_json::json!({
+                        "mode": "pq-blake3",
+                        "sp1_vkey_hash": vkey_hash,
+                        "metrics": metrics,
+                        "public_values_hex": hex::encode(&pq_bundle.public_values_bytes),
+                        "public_values": {
+                            "version": pv.version,
+                            "mode": pv.mode,
+                            "bounty_id": pv.bounty_id,
+                            "solver_pubkey_b58": bs58::encode(pv.solver_pubkey).into_string(),
+                            "statement_kernel_hash": format!("0x{}", hex::encode(pv.statement_kernel_hash)),
+                            "proof_export_hash": format!("0x{}", hex::encode(pv.proof_export_hash)),
+                            "witness_kernel_hash": format!("0x{}", hex::encode(pv.witness_kernel_hash)),
+                            "declars_checked": pv.declars_checked,
+                            "axioms_mask": pv.axioms_mask,
+                        }
+                    });
+                    if let Some(parent) = json_path.parent() {
+                        if !parent.as_os_str().is_empty() {
+                            fs::create_dir_all(parent)?;
+                        }
+                    }
+                    fs::write(&json_path, serde_json::to_string_pretty(&summary)?)?;
+                }
+                return Ok(());
+            }
+
             let t_prove = Instant::now();
             let proof = match mode {
                 ProofMode::Core => client.prove(&pk, stdin).core().await?,
                 ProofMode::Compressed => client.prove(&pk, stdin).compressed().await?,
                 ProofMode::Groth16 => client.prove(&pk, stdin).groth16().await?,
+                ProofMode::PqBlake3 => unreachable!(),
             };
             let prove_secs = t_prove.elapsed().as_secs_f64();
 
@@ -649,6 +761,175 @@ async fn main() -> Result<()> {
             println!("=== SP1 zk-nanoda PROOF VERIFIED ({verify_ms:.2} ms) ===");
             println!("  sp1_vkey_hash:         {}", pk.verifying_key().bytes32());
             print_public_values(&pv);
+        }
+
+        Commands::WrapPqBlake3 {
+            compressed_proof,
+            out,
+            json_out,
+        } => {
+            let compressed = SP1ProofWithPublicValues::load(&compressed_proof).with_context(|| {
+                format!("failed to load compressed SP1 proof {}", compressed_proof.display())
+            })?;
+            let (pq_bundle, metrics) = pq_blake3::wrap_compressed_to_pq_blake3(&compressed).await?;
+            let pv = ZkNanodaPublicValues::from_bytes(&pq_bundle.public_values_bytes)
+                .map_err(|e| anyhow::anyhow!(e))?;
+            if let Some(parent) = out.parent() {
+                if !parent.as_os_str().is_empty() {
+                    fs::create_dir_all(parent)?;
+                }
+            }
+            let raw = bincode::serialize(&pq_bundle)?;
+            fs::write(&out, &raw)?;
+
+            println!("=== SP1 zk-nanoda PQ-BLAKE3 STARK WRAPPED & VERIFIED (ZERO CURVES) ===");
+            println!("  pq_blake3_vk_hash:     {}", metrics.pq_vk_hash_hex);
+            println!("  sp1_vkey_koalabear:    {}", metrics.sp1_vkey_koalabear_hex);
+            println!("  proof_bundle_bytes:    {}", metrics.proof_bundle_bytes);
+            println!(
+                "  pcs_params:            log_stack={} log_blowup={} pow={}b queries={} fri_rounds={}",
+                metrics.log_stacking_height,
+                metrics.log_blowup,
+                metrics.pow_bits,
+                metrics.num_queries,
+                metrics.fri_rounds
+            );
+            println!(
+                "  leaf_widths:           prep_cols={} ({} B) main_cols={} ({} B)",
+                metrics.prep_cols,
+                metrics.prep_cols * 4,
+                metrics.main_cols,
+                metrics.main_cols * 4
+            );
+            println!("  setup_time_s:          {:.3}", metrics.setup_time_s);
+            println!("  exec_time_s:           {:.3}", metrics.exec_time_s);
+            println!("  prove_time_s:          {:.3}", metrics.prove_time_s);
+            println!("  verify_time_ms:        {:.2}", metrics.verify_time_ms);
+            println!("  chip_heights:          {:?}", metrics.chip_heights);
+            println!("  proof_saved_to:        {}", out.display());
+            print_public_values(&pv);
+
+            if let Some(json_path) = json_out {
+                let summary = serde_json::json!({
+                    "mode": "pq-blake3",
+                    "metrics": metrics,
+                    "public_values_hex": hex::encode(&pq_bundle.public_values_bytes),
+                    "public_values": {
+                        "version": pv.version,
+                        "mode": pv.mode,
+                        "bounty_id": pv.bounty_id,
+                        "solver_pubkey_b58": bs58::encode(pv.solver_pubkey).into_string(),
+                        "statement_kernel_hash": format!("0x{}", hex::encode(pv.statement_kernel_hash)),
+                        "proof_export_hash": format!("0x{}", hex::encode(pv.proof_export_hash)),
+                        "witness_kernel_hash": format!("0x{}", hex::encode(pv.witness_kernel_hash)),
+                        "declars_checked": pv.declars_checked,
+                        "axioms_mask": pv.axioms_mask,
+                    }
+                });
+                if let Some(parent) = json_path.parent() {
+                    if !parent.as_os_str().is_empty() {
+                        fs::create_dir_all(parent)?;
+                    }
+                }
+                fs::write(&json_path, serde_json::to_string_pretty(&summary)?)?;
+            }
+        }
+
+        Commands::VerifyPqBlake3 {
+            proof: proof_path,
+            expected_statement_hash,
+            expected_bounty_id,
+            expected_solver,
+        } => {
+            let raw = fs::read(&proof_path)
+                .with_context(|| format!("failed to read {}", proof_path.display()))?;
+            let pq_bundle: pq_blake3::PqBlake3ProofBundle = bincode::deserialize(&raw)
+                .with_context(|| format!("failed to deserialize {}", proof_path.display()))?;
+
+            // Recompute canonical outer PQ shrink VK and compiled zk-nanoda SP1 VK to pin BOTH.
+            let client = ProverClient::from_env().await;
+            let pk = client.setup(ZK_NANODA_ELF).await?;
+            let expected_sp1_vk = pk.verifying_key().hash_koalabear();
+            let (program, _) = pq_blake3::build_pq_shrink_program();
+            let verifier = pq_blake3::pq_blake3_verifier();
+            let prover = pq_blake3::PqBlake3Prover::new(verifier.shard_verifier().clone());
+            let (_, expected_pq_vk) = prover
+                .setup(program, sp1_hypercube::prover::ProverSemaphore::new(1))
+                .await;
+
+            let t0 = Instant::now();
+            let pv = pq_blake3::verify_pq_blake3_bundle(
+                &pq_bundle,
+                Some(&expected_pq_vk),
+                Some(expected_sp1_vk),
+            )?;
+            let verify_ms = t0.elapsed().as_secs_f64() * 1000.0;
+
+            if let Some(exp_hex) = expected_statement_hash {
+                let clean = exp_hex.trim().strip_prefix("0x").unwrap_or(exp_hex.trim());
+                let got = hex::encode(pv.statement_kernel_hash);
+                if !got.eq_ignore_ascii_case(clean) {
+                    bail!("statement_kernel_hash mismatch: expected 0x{clean}, got 0x{got}");
+                }
+            }
+            if let Some(exp_id) = expected_bounty_id {
+                if pv.bounty_id != exp_id {
+                    bail!("bounty_id mismatch: expected {exp_id}, got {}", pv.bounty_id);
+                }
+            }
+            if let Some(exp_solver) = expected_solver {
+                let exp_pk = parse_pubkey_32(&exp_solver)?;
+                if pv.solver_pubkey != exp_pk {
+                    bail!("solver_pubkey mismatch");
+                }
+            }
+
+            println!("=== SP1 zk-nanoda PQ-BLAKE3 STARK VERIFIED ({verify_ms:.2} ms, ZERO CURVES) ===");
+            println!(
+                "  pq_blake3_vk_hash:     0x{}",
+                hex::encode(pq_blake3::pq_vk_hash_bytes32(&expected_pq_vk))
+            );
+            println!("  sp1_vkey_hash:         {}", pk.verifying_key().bytes32());
+            print_public_values(&pv);
+        }
+
+        Commands::ExportPqSpec { out, sample_proof } => {
+            use slop_algebra::PrimeField32;
+            let client = ProverClient::from_env().await;
+            let pk = client.setup(ZK_NANODA_ELF).await?;
+            let sp1_vk = pk.verifying_key().hash_koalabear();
+            let sp1_vk_u32: [u32; 8] = std::array::from_fn(|i| sp1_vk[i].as_canonical_u32());
+            pq_blake3::export_pq_solana_spec(&out, sample_proof.as_deref(), sp1_vk_u32).await?;
+        }
+
+        Commands::ExportPqSolanaTxs { proof: proof_path, out } => {
+            let raw = fs::read(&proof_path)
+                .with_context(|| format!("failed to read {}", proof_path.display()))?;
+            let bundle: pq_blake3::PqBlake3ProofBundle = bincode::deserialize(&raw)
+                .with_context(|| format!("failed to deserialize {}", proof_path.display()))?;
+            let chunks = pq_blake3::run_pq_solana_self_test(&bundle)?;
+            if let Some(out_path) = out {
+                // Binary format: [count: u32 LE] followed by `[op: u8, len: u16 LE, payload: len B]`
+                let mut bin = Vec::new();
+                bin.extend_from_slice(&(chunks.len() as u32).to_le_bytes());
+                for (op, payload) in &chunks {
+                    bin.push(*op);
+                    bin.extend_from_slice(&(payload.len() as u16).to_le_bytes());
+                    bin.extend_from_slice(payload);
+                }
+                if let Some(parent) = out_path.parent() {
+                    if !parent.as_os_str().is_empty() {
+                        fs::create_dir_all(parent)?;
+                    }
+                }
+                fs::write(&out_path, &bin)?;
+                println!(
+                    "  Solana chunks saved:   {} ({} bytes, {} instructions)",
+                    out_path.display(),
+                    bin.len(),
+                    chunks.len()
+                );
+            }
         }
     }
 
