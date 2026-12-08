@@ -28,6 +28,9 @@ Given any Lean 4.36.0 `Statement.lean` + `Submission.lean`, `zk-nanoda`:
 - **Market `#3` (`Tighten Modulo Upper Bound`, `229` decls, `188.72M` cycles, `0` axioms) — Verified LIVE on Solana Mainnet:**
   - `PqReceipt` PDA: [`6cZjW2wHBUQkxNfWDmZhmsWBfXEdM7Uu4wEKZUbfJAVF`](https://solscan.io/account/6cZjW2wHBUQkxNfWDmZhmsWBfXEdM7Uu4wEKZUbfJAVF) (slot `478,974,629`)
   - Finalize Tx: [`2PAEedu...doi4C`](https://solscan.io/tx/2PAEeduXxZS8kdQHWo2wBXk2QyWXubxuZ4HHvC5QD2o7WfbJbwHRwGHZuVNaecevHxCchZWtU6YKLbf8uNcdoi4C) · `1,617` txs · **`0.010765 SOL` net** · live Mainnet tamper rejection `0x50510026`
+- **Market `#8` (`Constructive Discrete Logarithm Witness 5^k ≡ 8 mod 23`, `467` decls, `497.4M` cycles, `0`-axiom witness `mode=1`) — Verified LIVE on Solana Mainnet:**
+  - `PqReceipt` PDA: [`BQpa4WPQ3QP7uTfyYVygVJy2w1sHGGW2j9XubFLBhbaA`](https://solscan.io/account/BQpa4WPQ3QP7uTfyYVygVJy2w1sHGGW2j9XubFLBhbaA) (slot `478,994,214`)
+  - Finalize Tx: [`2b7Ko6v...kEiL`](https://solscan.io/tx/2b7Ko6vqMLUiGsNSWGaVgY8xmmu6iF3ewtVUiysVoNLAbQ2epFkx6z6TtyRNxuXcCyEL7yAUiHC7k8iMZomKkEiL) · `1,617` txs · **`0.010765 SOL` net** · live Mainnet tamper rejection `0x50510026`
 
 ---
 
