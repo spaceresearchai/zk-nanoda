@@ -20,12 +20,15 @@ pub const TWO_ADICITY: usize = 24;
 /// Non-residue `W = 3` defining `EF = F[X] / (X^4 - 3)`.
 const EXT_W: F = F::from_canonical_u32(3);
 
-#[inline(always)]
+/// `2^64 mod P` for fast division-free Montgomery conversion `to_monty(x) = monty_reduce(x * R^2)`.
+const MONTY_R2: u64 = ((1u128 << 64) % (P as u128)) as u64;
+
+#[inline(never)]
 pub const fn to_monty(x: u32) -> u32 {
-    (((x as u64) << MONTY_BITS) % (P as u64)) as u32
+    monty_reduce((x as u64) * MONTY_R2)
 }
 
-#[inline(always)]
+#[inline(never)]
 pub const fn monty_reduce(x: u64) -> u32 {
     let t = x.wrapping_mul(MONTY_MU as u64) & MONTY_MASK;
     let u = t * (P as u64);
@@ -35,7 +38,7 @@ pub const fn monty_reduce(x: u64) -> u32 {
     hi.wrapping_add(corr)
 }
 
-#[inline(always)]
+#[inline]
 pub const fn from_monty(x: u32) -> u32 {
     monty_reduce(x as u64)
 }
@@ -87,17 +90,17 @@ impl F {
         self.value == 0
     }
 
-    #[inline(always)]
+    #[inline]
     pub fn square(self) -> Self {
         self * self
     }
 
-    #[inline(always)]
+    #[inline]
     pub fn double(self) -> Self {
         self + self
     }
 
-    #[inline(always)]
+    #[inline]
     pub fn cube(self) -> Self {
         self * self * self
     }
@@ -173,7 +176,7 @@ impl Add for F {
 }
 
 impl AddAssign for F {
-    #[inline(always)]
+    #[inline]
     fn add_assign(&mut self, rhs: Self) {
         *self = *self + rhs;
     }
@@ -189,7 +192,7 @@ impl Sub for F {
 }
 
 impl SubAssign for F {
-    #[inline(always)]
+    #[inline]
     fn sub_assign(&mut self, rhs: Self) {
         *self = *self - rhs;
     }
@@ -197,7 +200,7 @@ impl SubAssign for F {
 
 impl Neg for F {
     type Output = Self;
-    #[inline(always)]
+    #[inline]
     fn neg(self) -> Self {
         if self.value == 0 {
             Self::ZERO
@@ -209,14 +212,14 @@ impl Neg for F {
 
 impl Mul for F {
     type Output = Self;
-    #[inline(always)]
+    #[inline(never)]
     fn mul(self, rhs: Self) -> Self {
         Self { value: monty_reduce((self.value as u64) * (rhs.value as u64)) }
     }
 }
 
 impl MulAssign for F {
-    #[inline(always)]
+    #[inline]
     fn mul_assign(&mut self, rhs: Self) {
         *self = *self * rhs;
     }
@@ -253,7 +256,7 @@ impl EF {
         self.c[0].is_zero() && self.c[1].is_zero() && self.c[2].is_zero() && self.c[3].is_zero()
     }
 
-    #[inline(always)]
+    #[inline(never)]
     pub fn mul_base(self, s: F) -> Self {
         Self { c: [self.c[0] * s, self.c[1] * s, self.c[2] * s, self.c[3] * s] }
     }
@@ -288,7 +291,7 @@ impl EF {
         })
     }
 
-    #[inline]
+    #[inline(never)]
     pub fn try_from_le_bytes(b: &[u8]) -> Option<Self> {
         if b.len() < 16 {
             return None;
@@ -300,7 +303,7 @@ impl EF {
         Some(Self { c: [c0, c1, c2, c3] })
     }
 
-    #[inline]
+    #[inline(never)]
     pub fn to_le_bytes(self) -> [u8; 16] {
         let mut out = [0u8; 16];
         out[0..4].copy_from_slice(&self.c[0].as_canonical_u32().to_le_bytes());
@@ -327,12 +330,9 @@ impl Add for EF {
 }
 
 impl AddAssign for EF {
-    #[inline(always)]
+    #[inline]
     fn add_assign(&mut self, rhs: Self) {
-        self.c[0] += rhs.c[0];
-        self.c[1] += rhs.c[1];
-        self.c[2] += rhs.c[2];
-        self.c[3] += rhs.c[3];
+        *self = *self + rhs;
     }
 }
 
@@ -352,18 +352,15 @@ impl Sub for EF {
 }
 
 impl SubAssign for EF {
-    #[inline(always)]
+    #[inline]
     fn sub_assign(&mut self, rhs: Self) {
-        self.c[0] -= rhs.c[0];
-        self.c[1] -= rhs.c[1];
-        self.c[2] -= rhs.c[2];
-        self.c[3] -= rhs.c[3];
+        *self = *self - rhs;
     }
 }
 
 impl Neg for EF {
     type Output = Self;
-    #[inline(always)]
+    #[inline(never)]
     fn neg(self) -> Self {
         Self { c: [-self.c[0], -self.c[1], -self.c[2], -self.c[3]] }
     }

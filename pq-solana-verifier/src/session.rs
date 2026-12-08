@@ -21,10 +21,10 @@ use crate::field::{
 };
 use crate::poseidon2_kb::poseidon2_hash_slice;
 use crate::shrink_spec::{
-    GKR_GRINDING_BITS, NUM_PV_ELMS_TO_HASH, PQ_LOG_BLOWUP, PQ_LOG_STACKING_HEIGHT, PQ_NUM_QUERIES,
-    PQ_POW_BITS, PQ_VK_ENABLE_UNTRUSTED, PQ_VK_PC_START, PQ_VK_PREPROCESSED_COMMIT, PQ_VK_SEPTIC_X,
-    PQ_VK_SEPTIC_Y, PROOF_MAX_NUM_PVS, SHRINK_CHIPS, SHRINK_MAX_LOG_ROW_COUNT, SP1_V6_10_VK_ROOT,
-    ZK_NANODA_SP1_VK_KOALABEAR,
+    GKR_GRINDING_BITS, INTERACTIONS, NUM_PV_ELMS_TO_HASH, PQ_LOG_BLOWUP, PQ_LOG_STACKING_HEIGHT,
+    PQ_NUM_QUERIES, PQ_POW_BITS, PQ_VK_ENABLE_UNTRUSTED, PQ_VK_PC_START, PQ_VK_PREPROCESSED_COMMIT,
+    PQ_VK_SEPTIC_X, PQ_VK_SEPTIC_Y, PROOF_MAX_NUM_PVS, SHRINK_CHIPS, SHRINK_MAX_LOG_ROW_COUNT,
+    SP1_V6_10_VK_ROOT, ZK_NANODA_SP1_VK_KOALABEAR,
 };
 
 pub const PQ_SESSION_MAGIC: [u8; 8] = *b"PQSTARK1";
@@ -334,6 +334,7 @@ impl PqSession {
 
     /// Op 0: Initialize session with `main_commit[32]`, `chip_degrees[8*u32]`, `public_values_146[146]`.
     /// Payload length = `32 + 32 + 146 = 210` bytes.
+    #[inline(never)]
     pub fn op_init(&mut self, payer: [u8; 32], session_id: [u8; 32], payload: &[u8]) -> VResult {
         if self.phase != Phase::Uninitialized as u8 {
             return Err(VerifyError::WrongPhase);
@@ -375,6 +376,7 @@ impl PqSession {
     /// Op 1: Verify SP1 `RecursionPublicValues` (`187 * u32 = 748` bytes), check Poseidon2
     /// self-digest, `SP1_V6_10_VK_ROOT`, `ZK_NANODA_SP1_VK_KOALABEAR`, `SHA256(pv146)`,
     /// and initialize the Blake3 Fiat-Shamir transcript.
+    #[inline(never)]
     pub fn op_set_rec_pvs(&mut self, payload: &[u8]) -> VResult {
         self.require_phase(Phase::AwaitRecPvs)?;
         if payload.len() != PROOF_MAX_NUM_PVS * 4 {
@@ -449,7 +451,7 @@ impl PqSession {
         ch.observe_u32(NUM_CHIPS as u32);
         for c in 0..NUM_CHIPS {
             ch.observe_u32(self.chip_degrees[c]);
-            let name = SHRINK_CHIPS[c].name.as_bytes();
+            let name = SHRINK_CHIPS[c].name_as_bytes();
             ch.observe_u32(name.len() as u32);
             for &b in name {
                 ch.observe_u32(b as u32);
@@ -465,6 +467,7 @@ impl PqSession {
 
     /// Op 2: Ingest GKR output layer (`128` numerators then `128` denominators) in chunks.
     /// Payload: `[is_den: u8, start_idx: u16, has_pow: u8, pow_witness: u32, vals: N*16 B]`.
+    #[inline(never)]
     pub fn op_gkr_output_chunk(&mut self, payload: &[u8]) -> VResult {
         self.require_phase(Phase::GkrOutput)?;
         if payload.len() < 8 || (payload.len() - 8) % 16 != 0 {
@@ -558,6 +561,7 @@ impl PqSession {
 
     /// Op 3: Advance LogUp-GKR sumcheck layers (`round 0..18`, degree-3 polys = 64 B each).
     /// Payload: `[round: u8, start_var: u8, num_polys: u8, has_tail: u8, polys: num_polys*64 B, (optional tail: 64 B)]`.
+    #[inline(never)]
     pub fn op_gkr_sumcheck_chunk(&mut self, payload: &[u8]) -> VResult {
         self.require_phase(Phase::GkrSumcheck)?;
         if payload.len() < 4 {
@@ -684,6 +688,7 @@ impl PqSession {
     /// Op 4: Stream GKR final-layer trace openings chip-by-chip (`prep` then `main`),
     /// verify all 53 chip interactions, then initialize Zerocheck sumcheck!
     /// Payload: `[chip_idx: u8, is_main: u8, start_col: u16, vals: N*16 B]`.
+    #[inline(never)]
     pub fn op_gkr_final_chip_chunk(&mut self, payload: &[u8]) -> VResult {
         self.require_phase(Phase::GkrFinalChips)?;
         if payload.len() < 4 || (payload.len() - 4) % 16 != 0 {
@@ -704,9 +709,9 @@ impl PqSession {
 
         let chip = &SHRINK_CHIPS[chip_idx as usize];
         let target_width = if is_main == 0 {
-            chip.prep_width
+            chip.prep_width as usize
         } else {
-            chip.main_width
+            chip.main_width as usize
         };
         if start_col + count > target_width {
             return Err(VerifyError::BadChunkCursor);
@@ -746,11 +751,12 @@ impl PqSession {
         pt_ext[1..].copy_from_slice(&self.point_b[0..SHRINK_MAX_LOG_ROW_COUNT]);
         let geq_eval = full_geq_usize_be(self.chip_degrees[chip_idx as usize] as usize, &pt_ext);
 
-        let prep_slice = &self.scratch_ef[prep_off..prep_off + chip.prep_width];
-        let main_slice = &self.scratch_ef[main_off..main_off + chip.main_width];
+        let prep_slice = &self.scratch_ef[prep_off..prep_off + chip.prep_width as usize];
+        let main_slice = &self.scratch_ef[main_off..main_off + chip.main_width as usize];
 
         let mut inter_idx = self.bf_prep_cols as usize;
-        for inter in chip.interactions {
+        let inters = &INTERACTIONS[chip.inters_start as usize..(chip.inters_start + chip.inters_len) as usize];
+        for inter in inters {
             let (real_n, real_d) =
                 eval_interaction(inter, prep_slice, main_slice, self.s_gkr_alpha, &betas);
             let (pad_n, pad_d) = eval_interaction_padding(inter, self.s_gkr_alpha, &betas);
@@ -796,11 +802,11 @@ impl PqSession {
                 let (p_off, m_off) = CHIP_SCRATCH_OFFSETS[c];
                 let mut chip_sum = EF::ZERO;
                 let mut pow = zc_gkr_batch;
-                for j in 0..c_spec.main_width {
+                for j in 0..c_spec.main_width as usize {
                     chip_sum += self.scratch_ef[m_off + j] * pow;
                     pow *= zc_gkr_batch;
                 }
-                for j in 0..c_spec.prep_width {
+                for j in 0..c_spec.prep_width as usize {
                     chip_sum += self.scratch_ef[p_off + j] * pow;
                     pow *= zc_gkr_batch;
                 }
@@ -820,6 +826,7 @@ impl PqSession {
 
     /// Op 5: Verify Zerocheck sumcheck (`19` vars, degree-4 polys = `5 * 16 = 80 B` each).
     /// Payload: `[start_var: u8, num_polys: u8, polys: num_polys*80 B]`.
+    #[inline(never)]
     pub fn op_zerocheck_sumcheck_chunk(&mut self, payload: &[u8]) -> VResult {
         self.require_phase(Phase::ZerocheckSumcheck)?;
         if payload.len() < 2 {
@@ -887,6 +894,7 @@ impl PqSession {
     /// challenger, evaluate all 8 ShrinkAir chip DAG constraints + padded-row adjustment,
     /// and verify `rlc_eval == zc_final_eval`!
     /// Payload: `[chip_idx: u8, is_main: u8, start_col: u16, vals: N*16 B]`.
+    #[inline(never)]
     pub fn op_zerocheck_chip_chunk(&mut self, payload: &[u8]) -> VResult {
         self.require_phase(Phase::ZerocheckChips)?;
         if payload.len() < 4 || (payload.len() - 4) % 16 != 0 {
@@ -907,9 +915,9 @@ impl PqSession {
 
         let chip = &SHRINK_CHIPS[chip_idx as usize];
         let target_width = if is_main == 0 {
-            chip.prep_width
+            chip.prep_width as usize
         } else {
-            chip.main_width
+            chip.main_width as usize
         };
         if start_col + count > target_width {
             return Err(VerifyError::BadChunkCursor);
@@ -956,8 +964,8 @@ impl PqSession {
         let zc_lambda = self.s_aux_c;
         let zc_eq_val = self.s_aux_e;
 
-        let prep_slice = &self.scratch_ef[prep_off..prep_off + chip.prep_width];
-        let main_slice = &self.scratch_ef[main_off..main_off + chip.main_width];
+        let prep_slice = &self.scratch_ef[prep_off..prep_off + chip.prep_width as usize];
+        let main_slice = &self.scratch_ef[main_off..main_off + chip.main_width as usize];
 
         let padded_adj = self.s_gkr_sc_lambda;
         let c_eval = eval_chip_constraints(chip, prep_slice, main_slice, &rec_dig, zc_alpha)
@@ -998,6 +1006,7 @@ impl PqSession {
     /// - `[192..224]`: `orig_commit[1]` (main Merkle+meta commit)
     /// - `[224..240]`: `expected_eval` (`EF`)
     /// - `[240]`: `log_m` (`u8`)
+    #[inline(never)]
     pub fn op_jagged_init(&mut self, payload: &[u8]) -> VResult {
         self.require_phase(Phase::JaggedInit)?;
         if payload.len() != 241 {
@@ -1025,9 +1034,9 @@ impl PqSession {
         // 1. Check real table row/col counts match `chip_degrees` & `SHRINK_CHIPS` (`shard.rs:692-772`).
         for c in 0..NUM_CHIPS {
             if self.jag_prep_rc[c] != self.chip_degrees[c]
-                || self.jag_prep_cc[c] as usize != SHRINK_CHIPS[c].prep_width
+                || self.jag_prep_cc[c] != SHRINK_CHIPS[c].prep_width as u32
                 || self.jag_main_rc[c] != self.chip_degrees[c]
-                || self.jag_main_cc[c] as usize != SHRINK_CHIPS[c].main_width
+                || self.jag_main_cc[c] != SHRINK_CHIPS[c].main_width as u32
             {
                 return Err(VerifyError::JaggedBadShape);
             }
@@ -1139,7 +1148,7 @@ impl PqSession {
         let mut col_idx = 0usize;
         for c in 0..NUM_CHIPS {
             let (p_off, _) = CHIP_SCRATCH_OFFSETS[c];
-            let pw = SHRINK_CHIPS[c].prep_width;
+            let pw = SHRINK_CHIPS[c].prep_width as usize;
             for j in 0..pw {
                 sc_claim += self.scratch_ef[p_off + j] * z_col_eq[col_idx];
                 col_idx += 1;
@@ -1148,7 +1157,7 @@ impl PqSession {
         col_idx += prep_added_cols; // artificial zero columns
         for c in 0..NUM_CHIPS {
             let (_, m_off) = CHIP_SCRATCH_OFFSETS[c];
-            let mw = SHRINK_CHIPS[c].main_width;
+            let mw = SHRINK_CHIPS[c].main_width as usize;
             for j in 0..mw {
                 sc_claim += self.scratch_ef[m_off + j] * z_col_eq[col_idx];
                 col_idx += 1;
@@ -1169,6 +1178,7 @@ impl PqSession {
 
     /// Op 8: Verify Jagged sumcheck (`log_m` vars, degree-2 polys = `3 * 16 = 48 B` each).
     /// Payload: `[start_var: u8, num_polys: u8, polys: num_polys*48 B]`.
+    #[inline(never)]
     pub fn op_jagged_sumcheck_chunk(&mut self, payload: &[u8]) -> VResult {
         self.require_phase(Phase::JaggedSumcheck)?;
         if payload.len() < 2 {
@@ -1224,6 +1234,7 @@ impl PqSession {
 
     /// Op 9: Verify Jagged evaluation sumcheck (`2*(log_m + 1)` vars, degree-2 polys = `48 B` each).
     /// Payload: `[start_var: u8, num_polys: u8, has_jagged_eval: u8, _pad: u8, (opt jagged_eval: 16 B), polys: num_polys*48 B]`.
+    #[inline(never)]
     pub fn op_jagged_eval_sumcheck_chunk(&mut self, payload: &[u8]) -> VResult {
         self.require_phase(Phase::JaggedEvalSumcheck)?;
         if payload.len() < 4 {
@@ -1304,6 +1315,7 @@ impl PqSession {
     /// Op 10: Verify Jagged prefix-sum multilinear fold (chunkable by `max_cols`) + HR18
     /// `BranchingProgram::eval` on the final chunk!
     /// Payload: `[expected_start: u16, max_cols: u16]`.
+    #[inline(never)]
     pub fn op_jagged_eval_verify_chunk(&mut self, payload: &[u8]) -> VResult {
         self.require_phase(Phase::JaggedEvalVerify)?;
         if payload.len() != 4 {
@@ -1397,6 +1409,7 @@ impl PqSession {
     /// Op 11: Verify Stacked PCS `batch_evaluations`, check 5-bit BaseFold batch PoW witness,
     /// sample batching coefficients into `scratch_ef[0..64]`, and initialize BaseFold commit!
     /// Payload: `[batch_pow_witness: u32, batch_evals: (prep_cols + main_cols) * 16 B]`.
+    #[inline(never)]
     pub fn op_basefold_batch_evals(&mut self, payload: &[u8]) -> VResult {
         self.require_phase(Phase::BasefoldBatchEvals)?;
         let total_stacked = (self.bf_prep_cols as usize) + (self.bf_main_cols as usize);
@@ -1479,6 +1492,7 @@ impl PqSession {
     /// Each round entry (`96 B`): `poly[0] (16 B) | poly[1] (16 B) | fri_commit (32 B) | fri_merkle_root (32 B)`.
     /// Tail (`84 B`, required when `start_round + num_rounds == 19`):
     /// `final_poly (16 B) | pow_witness (4 B) | prep_merkle_root (32 B) | main_merkle_root (32 B)`.
+    #[inline(never)]
     pub fn op_basefold_commit_chunk(&mut self, payload: &[u8]) -> VResult {
         self.require_phase(Phase::BasefoldCommit)?;
         if payload.len() < 4 {
@@ -1607,6 +1621,7 @@ impl PqSession {
 
     /// Op 13: Verify ONE component polynomial Blake3 Merkle opening (prep or main) for query `q_idx`.
     /// Payload: `[q_idx: u8, round_idx: u8, leaf_bytes: cols*4 B, path_bytes: 22*32 B]`.
+    #[inline(never)]
     pub fn op_verify_component_query(&mut self, payload: &[u8]) -> VResult {
         self.require_phase(Phase::BasefoldQueries)?;
         if payload.len() < 2 {
@@ -1671,6 +1686,7 @@ impl PqSession {
 
     /// Op 14: Verify `num_rounds` consecutive FRI query rounds for query `q_idx` (packed <=800 B/tx).
     /// Payload: `[q_idx: u8, num_rounds: u8, (for each round: opening_32B | path_(tree_h*32)B)]`.
+    #[inline(never)]
     pub fn op_verify_fri_query_rounds(&mut self, payload: &[u8]) -> VResult {
         self.require_phase(Phase::BasefoldQueries)?;
         if payload.len() < 2 {
@@ -1761,6 +1777,7 @@ impl PqSession {
     }
 
     /// Op 15: Assert all 94 queries reached stage 21 and mark session `Verified`.
+    #[inline(never)]
     pub fn op_finalize(&mut self) -> VResult {
         self.require_phase(Phase::BasefoldQueries)?;
         if (self.bf_verified_queries as usize) != PQ_NUM_QUERIES {

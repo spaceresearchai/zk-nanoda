@@ -1062,36 +1062,77 @@ pub async fn export_pq_solana_spec(
     )?;
     writeln!(code)?;
 
-    // Struct definitions for compact static chip specifications.
+    // Struct definitions for compact zero-pointer static chip specifications.
     writeln!(code, "#[derive(Clone, Copy, Debug)]")?;
-    writeln!(code, "pub struct LinTerm {{ pub is_prep: bool, pub col: u16, pub weight: u32 }}")?;
+    writeln!(code, "pub struct LinTerm {{ pub weight: u32, pub col: u16, pub is_prep: u8, pub _pad: u8 }}")?;
     writeln!(code, "#[derive(Clone, Copy, Debug)]")?;
-    writeln!(code, "pub struct LinCombo {{ pub constant: u32, pub terms: &'static [LinTerm] }}")?;
+    writeln!(code, "pub struct LinCombo {{ pub constant: u32, pub terms_start: u16, pub terms_len: u16 }}")?;
     writeln!(code, "#[derive(Clone, Copy, Debug)]")?;
     writeln!(code, "pub struct InteractionSpec {{")?;
-    writeln!(code, "    pub is_send: bool,")?;
+    writeln!(code, "    pub mult_idx: u16,")?;
+    writeln!(code, "    pub vals_start: u16,")?;
+    writeln!(code, "    pub vals_len: u8,")?;
     writeln!(code, "    pub kind: u8,")?;
-    writeln!(code, "    pub mult: LinCombo,")?;
-    writeln!(code, "    pub values: &'static [LinCombo],")?;
+    writeln!(code, "    pub is_send: bool,")?;
+    writeln!(code, "    pub _pad: u8,")?;
     writeln!(code, "}}")?;
     writeln!(code, "#[derive(Clone, Copy, Debug)]")?;
     writeln!(code, "pub struct ChipSpec {{")?;
-    writeln!(code, "    pub name: &'static str,")?;
-    writeln!(code, "    pub prep_width: usize,")?;
-    writeln!(code, "    pub main_width: usize,")?;
-    writeln!(code, "    pub num_slots: usize,")?;
-    writeln!(code, "    pub ops: &'static [u64],")?;
-    writeln!(code, "    pub constraint_regs: &'static [u16],")?;
-    writeln!(code, "    pub interactions: &'static [InteractionSpec],")?;
+    writeln!(code, "    pub name_bytes: [u8; 20],")?;
+    writeln!(code, "    pub name_len: u8,")?;
+    writeln!(code, "    pub prep_width: u16,")?;
+    writeln!(code, "    pub main_width: u16,")?;
+    writeln!(code, "    pub num_slots: u16,")?;
+    writeln!(code, "    pub ops_start: u16,")?;
+    writeln!(code, "    pub ops_len: u16,")?;
+    writeln!(code, "    pub cregs_start: u16,")?;
+    writeln!(code, "    pub cregs_len: u16,")?;
+    writeln!(code, "    pub inters_start: u16,")?;
+    writeln!(code, "    pub inters_len: u16,")?;
     writeln!(code, "}}")?;
     writeln!(code)?;
+    writeln!(code, "impl ChipSpec {{")?;
+    writeln!(code, "    #[inline]")?;
+    writeln!(code, "    pub fn name_as_bytes(&self) -> &[u8] {{")?;
+    writeln!(code, "        &self.name_bytes[..self.name_len as usize]")?;
+    writeln!(code, "    }}")?;
+    writeln!(code)?;
+    writeln!(code, "    #[inline]")?;
+    writeln!(code, "    pub fn name(&self) -> &str {{")?;
+    writeln!(code, "        core::str::from_utf8(self.name_as_bytes()).unwrap_or(\"\")")?;
+    writeln!(code, "    }}")?;
+    writeln!(code, "}}")?;
 
-    let mut total_ops = 0usize;
-    let mut total_constraints = 0usize;
-    let mut total_interactions = 0usize;
+    let mut dag_consts: Vec<u32> = Vec::new();
+    let mut dag_const_map: HashMap<u32, u32> = HashMap::new();
+    let mut flat_ops: Vec<u32> = Vec::new();
+    let mut flat_cregs: Vec<u16> = Vec::new();
+    let mut flat_terms: Vec<(u32, u16, u8)> = Vec::new();
+    let mut flat_combos: Vec<(u32, u16, u16)> = Vec::new();
+    let mut flat_inters: Vec<(u16, u16, u8, u8, bool)> = Vec::new();
+    let mut chip_metas = Vec::with_capacity(chips.len());
+
     let mut total_prep_cols = 0usize;
     let mut total_main_cols = 0usize;
-    let mut chip_num_slots = Vec::with_capacity(chips.len());
+
+    let push_combo = |vc: &slop_air::VirtualPairCol<SP1Field>,
+                      flat_terms: &mut Vec<(u32, u16, u8)>,
+                      flat_combos: &mut Vec<(u32, u16, u16)>|
+     -> u16 {
+        use slop_air::PairCol;
+        let t_start = flat_terms.len() as u16;
+        for (col, w) in &vc.column_weights {
+            let (is_prep, idx) = match col {
+                PairCol::Preprocessed(i) => (1u8, *i as u16),
+                PairCol::Main(i) => (0u8, *i as u16),
+            };
+            flat_terms.push((w.as_canonical_u32(), idx, is_prep));
+        }
+        let t_len = (flat_terms.len() as u16) - t_start;
+        let idx = flat_combos.len() as u16;
+        flat_combos.push((vc.constant.as_canonical_u32(), t_start, t_len));
+        idx
+    };
 
     for (idx, chip) in chips.iter().enumerate() {
         let name = chip.name();
@@ -1114,28 +1155,32 @@ pub async fn export_pq_solana_spec(
             c_regs.push(dag.lower(c));
         }
 
-        let (ops_packed, mapped_c_regs, num_slots) = allocate_dag_slots(&dag.nodes, &c_regs);
-        chip_num_slots.push(num_slots);
-        let n_inter = chip.sends().len() + chip.receives().len();
-        total_ops += ops_packed.len();
-        total_constraints += mapped_c_regs.len();
-        total_interactions += n_inter;
+        let (ops_packed64, mapped_c_regs, num_slots) = allocate_dag_slots(&dag.nodes, &c_regs);
+        let ops_start = flat_ops.len() as u16;
+        for &w64 in &ops_packed64 {
+            let op = (w64 >> 60) as u32;
+            let dst = ((w64 >> 44) & 0xffff) as u32;
+            let (a, b) = if op == 0 {
+                let cval = (w64 & 0xffff_ffff) as u32;
+                let cidx = *dag_const_map.entry(cval).or_insert_with(|| {
+                    let i = dag_consts.len() as u32;
+                    dag_consts.push(cval);
+                    i
+                });
+                (cidx, 0u32)
+            } else {
+                ((w64 & 0xffff) as u32, ((w64 >> 16) & 0xffff) as u32)
+            };
+            assert!(op < 8 && dst < 256 && a < 1024 && b < 2048);
+            flat_ops.push((op << 29) | (dst << 21) | (a << 11) | b);
+        }
+        let ops_len = (flat_ops.len() as u16) - ops_start;
 
-        println!(
-            "  chip[{idx}] {:<20} prep={:<3} main={:<3} constraints={:<4} dag_ops={:<5} live_slots={:<3} sends={:<2} recvs={:<2}",
-            name,
-            prep_w,
-            main_w,
-            mapped_c_regs.len(),
-            ops_packed.len(),
-            num_slots,
-            chip.sends().len(),
-            chip.receives().len()
-        );
+        let cregs_start = flat_cregs.len() as u16;
+        flat_cregs.extend_from_slice(&mapped_c_regs);
+        let cregs_len = (flat_cregs.len() as u16) - cregs_start;
 
-        writeln!(code, "static CHIP_{idx}_OPS: &[u64] = &{ops_packed:?};")?;
-        writeln!(code, "static CHIP_{idx}_CONSTRAINTS: &[u16] = &{mapped_c_regs:?};")?;
-        write!(code, "static CHIP_{idx}_INTERACTIONS: &[InteractionSpec] = &[")?;
+        let inters_start = flat_inters.len() as u16;
         for (inter, is_send) in chip
             .sends()
             .iter()
@@ -1148,28 +1193,76 @@ pub async fn export_pq_solana_spec(
                 "unexpected non-Local interaction scope in ShrinkAir chip {}",
                 name
             );
-            write!(code, "InteractionSpec {{ is_send: {is_send}, kind: {}, mult: ", inter.kind as u8)?;
-            write_lin_combo(&mut code, &inter.multiplicity)?;
-            write!(code, ", values: &[")?;
+            let mult_idx = push_combo(&inter.multiplicity, &mut flat_terms, &mut flat_combos);
+            let vals_start = flat_combos.len() as u16;
             for val in &inter.values {
-                write_lin_combo(&mut code, val)?;
-                write!(code, ", ")?;
+                push_combo(val, &mut flat_terms, &mut flat_combos);
             }
-            write!(code, "] }}, ")?;
+            let vals_len = (flat_combos.len() as u16 - vals_start) as u8;
+            flat_inters.push((mult_idx, vals_start, vals_len, inter.kind as u8, is_send));
         }
-        writeln!(code, "];")?;
+        let inters_len = (flat_inters.len() as u16) - inters_start;
+
+        println!(
+            "  chip[{idx}] {:<20} prep={:<3} main={:<3} constraints={:<4} dag_ops={:<5} live_slots={:<3} sends={:<2} recvs={:<2}",
+            name,
+            prep_w,
+            main_w,
+            cregs_len,
+            ops_len,
+            num_slots,
+            chip.sends().len(),
+            chip.receives().len()
+        );
+
+        let nb = name.as_bytes();
+        assert!(nb.len() <= 20, "chip name too long for 20-byte inline array: {name}");
+        let mut name_bytes = [0u8; 20];
+        name_bytes[..nb.len()].copy_from_slice(nb);
+        chip_metas.push((
+            name_bytes,
+            nb.len() as u8,
+            prep_w as u16,
+            main_w as u16,
+            num_slots as u16,
+            ops_start,
+            ops_len,
+            cregs_start,
+            cregs_len,
+            inters_start,
+            inters_len,
+        ));
     }
 
-    writeln!(code)?;
-    writeln!(code, "pub const SHRINK_CHIPS: &[ChipSpec] = &[")?;
-    for (idx, chip) in chips.iter().enumerate() {
+    writeln!(code, "pub static DAG_CONSTS: [u32; {}] = {:?};", dag_consts.len(), dag_consts)?;
+    writeln!(code, "pub static DAG_OPS: [u32; {}] = {:?};", flat_ops.len(), flat_ops)?;
+    writeln!(code, "pub static CONSTRAINT_REGS: [u16; {}] = {:?};", flat_cregs.len(), flat_cregs)?;
+    write!(code, "pub static LIN_TERMS: [LinTerm; {}] = [", flat_terms.len())?;
+    for (i, &(w, col, is_prep)) in flat_terms.iter().enumerate() {
+        if i > 0 { write!(code, ", ")?; }
+        write!(code, "LinTerm {{ weight: {w}, col: {col}, is_prep: {is_prep}, _pad: 0 }}")?;
+    }
+    writeln!(code, "];")?;
+    write!(code, "pub static LIN_COMBOS: [LinCombo; {}] = [", flat_combos.len())?;
+    for (i, &(c, ts, tl)) in flat_combos.iter().enumerate() {
+        if i > 0 { write!(code, ", ")?; }
+        write!(code, "LinCombo {{ constant: {c}, terms_start: {ts}, terms_len: {tl} }}")?;
+    }
+    writeln!(code, "];")?;
+    write!(code, "pub static INTERACTIONS: [InteractionSpec; {}] = [", flat_inters.len())?;
+    for (i, &(mi, vs, vl, kind, is_send)) in flat_inters.iter().enumerate() {
+        if i > 0 { write!(code, ", ")?; }
+        write!(
+            code,
+            "InteractionSpec {{ mult_idx: {mi}, vals_start: {vs}, vals_len: {vl}, kind: {kind}, is_send: {is_send}, _pad: 0 }}"
+        )?;
+    }
+    writeln!(code, "];")?;
+    writeln!(code, "pub static SHRINK_CHIPS: [ChipSpec; {}] = [", chip_metas.len())?;
+    for &(nb, nl, pw, mw, ns, os, ol, cs, cl, is_, il) in &chip_metas {
         writeln!(
             code,
-            "    ChipSpec {{ name: {:?}, prep_width: {}, main_width: {}, num_slots: {}, ops: CHIP_{idx}_OPS, constraint_regs: CHIP_{idx}_CONSTRAINTS, interactions: CHIP_{idx}_INTERACTIONS }},",
-            chip.name(),
-            chip.air.preprocessed_width(),
-            chip.air.width(),
-            chip_num_slots[idx],
+            "    ChipSpec {{ name_bytes: {nb:?}, name_len: {nl}, prep_width: {pw}, main_width: {mw}, num_slots: {ns}, ops_start: {os}, ops_len: {ol}, cregs_start: {cs}, cregs_len: {cl}, inters_start: {is_}, inters_len: {il} }},",
         )?;
     }
     writeln!(code, "];")?;
@@ -1186,10 +1279,10 @@ pub async fn export_pq_solana_spec(
         chips.len(),
         total_prep_cols,
         total_main_cols,
-        total_constraints,
-        total_ops,
-        (total_ops * 8) as f64 / 1024.0,
-        total_interactions,
+        flat_cregs.len(),
+        flat_ops.len(),
+        (flat_ops.len() * 4) as f64 / 1024.0,
+        flat_inters.len(),
         code.len()
     );
 
@@ -1221,24 +1314,6 @@ pub async fn export_pq_solana_spec(
         );
         println!("  component_queries:   {s_comp_q} B (streamed per-tx, NOT stored on-chain!)");
         println!("  fri_queries:         {s_fri_q} B (streamed per-tx, NOT stored on-chain!)");
-    }
-
-    fn write_lin_combo(out: &mut String, vc: &slop_air::VirtualPairCol<SP1Field>) -> Result<()> {
-        use slop_air::PairCol;
-        write!(out, "LinCombo {{ constant: {}, terms: &[", vc.constant.as_canonical_u32())?;
-        for (col, w) in &vc.column_weights {
-            let (is_prep, idx) = match col {
-                PairCol::Preprocessed(i) => (true, *i),
-                PairCol::Main(i) => (false, *i),
-            };
-            write!(
-                out,
-                "LinTerm {{ is_prep: {is_prep}, col: {idx}, weight: {} }}, ",
-                w.as_canonical_u32()
-            )?;
-        }
-        write!(out, "] }}")?;
-        Ok(())
     }
 
     Ok(())
@@ -1274,8 +1349,8 @@ pub fn encode_pq_solana_chunks(bundle: &PqBlake3ProofBundle) -> Result<Vec<(u8, 
             let ov = proof
                 .opened_values
                 .chips
-                .get(chip.name)
-                .ok_or_else(|| anyhow!("missing chip {} in opened_values", chip.name))?;
+                .get(chip.name())
+                .ok_or_else(|| anyhow!("missing chip {} in opened_values", chip.name()))?;
             let deg = ov.degree.bit_string_evaluation().as_canonical_u32();
             p.extend_from_slice(&deg.to_le_bytes());
         }
@@ -1354,8 +1429,8 @@ pub fn encode_pq_solana_chunks(bundle: &PqBlake3ProofBundle) -> Result<Vec<(u8, 
         let gkr_ev = gkr
             .logup_evaluations
             .chip_openings
-            .get(chip.name)
-            .ok_or_else(|| anyhow!("missing chip {} in gkr_evaluations", chip.name))?;
+            .get(chip.name())
+            .ok_or_else(|| anyhow!("missing chip {} in gkr_evaluations", chip.name()))?;
         let prep_slice = gkr_ev
             .preprocessed_trace_evaluations
             .as_ref()
@@ -1403,8 +1478,8 @@ pub fn encode_pq_solana_chunks(bundle: &PqBlake3ProofBundle) -> Result<Vec<(u8, 
         let ov = proof
             .opened_values
             .chips
-            .get(chip.name)
-            .ok_or_else(|| anyhow!("missing chip {} in opened_values", chip.name))?;
+            .get(chip.name())
+            .ok_or_else(|| anyhow!("missing chip {} in opened_values", chip.name()))?;
         for (is_main, slice) in [(0u8, ov.preprocessed.local.as_slice()), (1u8, ov.main.local.as_slice())] {
             let mut start = 0usize;
             while start < slice.len() {

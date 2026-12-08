@@ -11,18 +11,48 @@ use solana_program::{
     clock::Clock,
     entrypoint,
     entrypoint::ProgramResult,
-    msg,
+    instruction::{AccountMeta, Instruction},
     program::invoke_signed,
     program_error::ProgramError,
     pubkey::Pubkey,
     rent::Rent,
-    system_instruction,
+    system_program,
     sysvar::Sysvar,
 };
 use zk_nanoda_pq_verifier::{
     shrink_spec::{PQ_NUM_QUERIES, PQ_VK_HASH, ZK_NANODA_SP1_VK_KOALABEAR},
     PqSession, VerifyError, PQ_SESSION_MAGIC, PQ_SESSION_SIZE,
 };
+
+#[cfg(all(target_os = "solana", feature = "custom-panic"))]
+#[no_mangle]
+fn custom_panic(_info: &core::panic::PanicInfo<'_>) {
+    solana_program::log::sol_log("pq panic");
+}
+
+/// Zero-bincode `SystemProgram::CreateAccount` (52-byte canonical wire format).
+#[inline]
+fn create_account_ix(
+    payer: &Pubkey,
+    new_account: &Pubkey,
+    lamports: u64,
+    space: u64,
+    owner: &Pubkey,
+) -> Instruction {
+    let mut data = [0u8; 52];
+    data[0..4].copy_from_slice(&0u32.to_le_bytes()); // CreateAccount = 0
+    data[4..12].copy_from_slice(&lamports.to_le_bytes());
+    data[12..20].copy_from_slice(&space.to_le_bytes());
+    data[20..52].copy_from_slice(owner.as_ref());
+    Instruction {
+        program_id: system_program::ID,
+        accounts: vec![
+            AccountMeta::new(*payer, true),
+            AccountMeta::new(*new_account, true),
+        ],
+        data: data.to_vec(),
+    }
+}
 
 pub const PQ_RECEIPT_MAGIC: [u8; 8] = *b"PQRCPT01";
 pub const PQ_RECEIPT_SIZE: usize = 256;
@@ -50,6 +80,19 @@ entrypoint!(process_instruction);
 #[inline]
 fn map_err(e: VerifyError) -> ProgramError {
     ProgramError::Custom(0x5051_0000 | (e as u32))
+}
+
+#[inline]
+fn rent_min_balance(space: usize) -> Result<u64, ProgramError> {
+    let rent = Rent::get()?;
+    // IEEE-754 bit check avoids f64 soft-float (__muldf3 / __floatundidf) in SBF:
+    // 1.0_f64 = 0x3ff0_0000_0000_0000 (Mainnet), 2.0_f64 = 0x4000_0000_0000_0000 (classic).
+    let mult: u64 = match rent.exemption_threshold.to_bits() {
+        0x3ff0_0000_0000_0000 => 1,
+        0x4000_0000_0000_0000 => 2,
+        _ => 2,
+    };
+    Ok((space as u64 + 128) * rent.lamports_per_byte_year * mult)
 }
 
 /// Zero-copy mutable view of `PqSession` inside a Solana account's data buffer
@@ -115,9 +158,9 @@ pub fn process_instruction(
                 return Err(ProgramError::InvalidSeeds);
             }
 
-            let rent = Rent::get()?.minimum_balance(PQ_SESSION_SIZE);
+            let rent = rent_min_balance(PQ_SESSION_SIZE)?;
             invoke_signed(
-                &system_instruction::create_account(
+                &create_account_ix(
                     payer.key,
                     session_ai.key,
                     rent,
@@ -208,9 +251,9 @@ pub fn process_instruction(
             }
 
             if receipt_ai.lamports() == 0 {
-                let rent = Rent::get()?.minimum_balance(PQ_RECEIPT_SIZE);
+                let rent = rent_min_balance(PQ_RECEIPT_SIZE)?;
                 invoke_signed(
-                    &system_instruction::create_account(
+                    &create_account_ix(
                         payer.key,
                         receipt_ai.key,
                         rent,
@@ -250,7 +293,7 @@ pub fn process_instruction(
 
             // Refund 100% of temporary session PDA rent back to payer!
             close_account_to_payer(session_ai, payer)?;
-            msg!("PQ-BLAKE3 STARK VERIFIED (ZERO CURVES, 94 QUERIES)");
+            solana_program::log::sol_log("PQ-BLAKE3 STARK VERIFIED (ZERO CURVES, 94 QUERIES)");
             Ok(())
         }
 

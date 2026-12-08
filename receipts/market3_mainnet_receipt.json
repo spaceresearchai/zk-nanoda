@@ -1,0 +1,32 @@
+{
+  "cluster": "mainnet-beta",
+  "program_id": "B81DC8zdH4oPUEAHBCEfySBhT2kQWKGinrCSmfwHizD9",
+  "receipt_pda": "6cZjW2wHBUQkxNfWDmZhmsWBfXEdM7Uu4wEKZUbfJAVF",
+  "first_tx": "5VRm4buPQuo9DhdJUTgaciHZPTp5TRBkZc7cy8kCBb8jdTrVzvtr6YDKYjppdZRkR3GEEjaSTCZrNVbw16V6uonf",
+  "finalize_tx": "2PAEeduXxZS8kdQHWo2wBXk2QyWXubxuZ4HHvC5QD2o7WfbJbwHRwGHZuVNaecevHxCchZWtU6YKLbf8uNcdoi4C",
+  "total_txs": 1617,
+  "total_cu": 249028675,
+  "max_cu_per_tx": 1300796,
+  "max_cu_op": "ZcChip",
+  "max_tx_bytes": 1063,
+  "net_sol_cost": 0.010765,
+  "wall_time_s": 328.52,
+  "on_chain_tamper_rejected_code": "0x50510026",
+  "receipt": {
+    "magic": "PQRCPT01",
+    "version": 1,
+    "bounty_id": 3,
+    "solver_pubkey_b58": "Hz6K38u5dyGZV3fTVWUG48kYFSDkR1nWf1hogQnaCvUs",
+    "statement_kernel_hash": "0x230e21b3d7d4a1ffe40df64db12df5b305476fd2538b95f75164fd80866aed8b",
+    "proof_export_hash": "0xf587f8fa179a2a048d8d6c47c9efffb848d8affd6e300e6d8d66943c4556ed06",
+    "witness_kernel_hash": "0x0000000000000000000000000000000000000000000000000000000000000000",
+    "declars_checked": 229,
+    "axioms_mask": 0,
+    "mode": 0,
+    "num_queries": 94,
+    "pq_vk_hash": "0x7caace5596fb1ea9ba4dc82da50981fab6ff33d86dedee47842a90e3531d92ff",
+    "sp1_vkey_koalabear": "0x7ed09125eadcd6540f876418b97dc20710d4090af239283b552c3f0f5d3f153c",
+    "verified_slot": 478974629,
+    "verified_unix_ts": 1796729240
+  }
+}

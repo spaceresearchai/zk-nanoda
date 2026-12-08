@@ -70,7 +70,7 @@ const END_EXT_CONSTS: [[u32; 16]; 4] = [
     ],
 ];
 
-#[inline(always)]
+#[inline(never)]
 fn apply_mat4(x: &mut [F; 4]) {
     let t01 = x[0] + x[1];
     let t23 = x[2] + x[3];
@@ -83,7 +83,7 @@ fn apply_mat4(x: &mut [F; 4]) {
     x[2] = t01233 + t23;
 }
 
-#[inline]
+#[inline(never)]
 fn external_linear_layer(state: &mut [F; 16]) {
     let mut b = 0;
     while b < 16 {
@@ -108,7 +108,7 @@ fn external_linear_layer(state: &mut [F; 16]) {
     }
 }
 
-#[inline]
+#[inline(never)]
 fn internal_linear_layer(state: &mut [F; 16]) {
     // Matches `p3_koala_bear::DiffusionMatrixKoalaBear` in Montgomery form bit-for-bit!
     let mut part_sum: u64 = 0;

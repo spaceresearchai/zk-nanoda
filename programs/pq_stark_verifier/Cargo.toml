@@ -9,6 +9,10 @@ description = "Zero-curve, Post-Quantum Blake3 STARK verifier on Solana SBF (zer
 crate-type = ["cdylib"]
 name = "pq_stark_verifier"
 
+[features]
+default = ["custom-panic"]
+custom-panic = []
+
 [dependencies]
 solana-program = "2.3.0"
 zk-nanoda-pq-verifier = { path = "../../pq-solana-verifier", default-features = false }
