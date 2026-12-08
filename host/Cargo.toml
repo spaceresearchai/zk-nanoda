@@ -43,8 +43,7 @@ sp1-recursion-circuit = "6.10.0"
 sp1-recursion-compiler = "6.10.0"
 sp1-recursion-executor = "6.10.0"
 sp1-recursion-machine = "6.10.0"
-sp1-sdk = { version = "6.10.0", features = ["native-gnark"] }
-sp1-verifier = { version = "6.10.0", default-features = false }
+sp1-sdk = "6.10.0"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 zk-nanoda-shared = { path = "../shared" }
 zk-nanoda-pq-verifier = { path = "../pq-solana-verifier" }

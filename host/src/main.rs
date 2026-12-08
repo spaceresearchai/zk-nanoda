@@ -31,14 +31,12 @@ struct Cli {
 
 #[derive(Copy, Clone, Debug, ValueEnum)]
 enum ProofMode {
+    /// Zero-curve, Post-Quantum Blake3 SP1 Hypercube STARK (native Solana `sol_blake3`, zero elliptic curves).
+    PqBlake3,
     /// Post-quantum hash-based SP1 Core STARK (fast on Apple Silicon / CPU).
     Core,
     /// Recursively compressed constant-size post-quantum STARK.
     Compressed,
-    /// Zero-curve, Post-Quantum Blake3 SP1 Hypercube STARK (native Solana `sol_blake3`, no BN254).
-    PqBlake3,
-    /// BN254 Groth16 SNARK wrapper (verifies in ~98k CU on Solana).
-    Groth16,
 }
 
 #[derive(Subcommand)]
@@ -78,11 +76,8 @@ enum Commands {
         target: String,
     },
 
-    /// Print the deterministic SP1 verifying key hash (`vkey`) for pinning in Solana on-chain verifiers.
+    /// Print the deterministic SP1 KoalaBear + PQ-Blake3 verifying keys for pinning in Solana on-chain verifiers.
     Vk,
-
-    /// Dump the pre-decompressed SP1 v6.10.0 BN254 Groth16 verifying key as Rust constants for Solana SBF.
-    DumpSolanaVk,
 
     /// Execute `zk-nanoda-program` in the SP1 RISC-V executor (no proving) and benchmark cycle counts.
     Execute {
@@ -129,8 +124,8 @@ enum Commands {
         /// Solver Solana pubkey (Base58 or 64-char hex)
         #[arg(long, default_value = "11111111111111111111111111111111")]
         solver: String,
-        /// Proof system mode
-        #[arg(long, value_enum, default_value_t = ProofMode::Core)]
+        /// Proof system mode (defaults to zero-curve Post-Quantum Blake3 STARK)
+        #[arg(long, value_enum, default_value_t = ProofMode::PqBlake3)]
         mode: ProofMode,
         /// Output path for serialized SP1ProofWithPublicValues (.bin)
         #[arg(long)]
@@ -453,67 +448,20 @@ async fn main() -> Result<()> {
         }
 
         Commands::Vk => {
+            use slop_algebra::PrimeField32;
             let client = ProverClient::from_env().await;
             let pk = client.setup(ZK_NANODA_ELF).await?;
             let vk = pk.verifying_key();
-            println!("sp1_vkey_hash_bytes32: {}", vk.bytes32());
-        }
-
-        Commands::DumpSolanaVk => {
-            use sha2::{Digest, Sha256};
-            use sp1_verifier::converter::{
-                g1_point_to_uncompressed_bytes, g2_point_to_uncompressed_bytes,
-                unchecked_compressed_x_to_g1_point, unchecked_compressed_x_to_g2_point,
-            };
-
-            let buf: &[u8] = &sp1_verifier::GROTH16_VK_BYTES;
-            let vk_hash: [u8; 32] = Sha256::digest(buf).into();
-            let alpha = g1_point_to_uncompressed_bytes(
-                &unchecked_compressed_x_to_g1_point(&buf[..32])
-                    .map_err(|e| anyhow::anyhow!("alpha g1: {e:?}"))?,
-            )
-            .map_err(|e| anyhow::anyhow!("alpha bytes: {e:?}"))?;
-            let beta = g2_point_to_uncompressed_bytes(
-                &unchecked_compressed_x_to_g2_point(&buf[64..128])
-                    .map_err(|e| anyhow::anyhow!("beta g2: {e:?}"))?,
-            )
-            .map_err(|e| anyhow::anyhow!("beta bytes: {e:?}"))?;
-            let gamma = g2_point_to_uncompressed_bytes(
-                &unchecked_compressed_x_to_g2_point(&buf[128..192])
-                    .map_err(|e| anyhow::anyhow!("gamma g2: {e:?}"))?,
-            )
-            .map_err(|e| anyhow::anyhow!("gamma bytes: {e:?}"))?;
-            let delta = g2_point_to_uncompressed_bytes(
-                &unchecked_compressed_x_to_g2_point(&buf[224..288])
-                    .map_err(|e| anyhow::anyhow!("delta g2: {e:?}"))?,
-            )
-            .map_err(|e| anyhow::anyhow!("delta bytes: {e:?}"))?;
-
-            let num_k = u32::from_be_bytes([buf[288], buf[289], buf[290], buf[291]]) as usize;
-            let mut ks = Vec::with_capacity(num_k);
-            let mut offset = 292;
-            for i in 0..num_k {
-                let pt = g1_point_to_uncompressed_bytes(
-                    &unchecked_compressed_x_to_g1_point(&buf[offset..offset + 32])
-                        .map_err(|e| anyhow::anyhow!("ic[{i}] g1: {e:?}"))?,
-                )
-                .map_err(|e| anyhow::anyhow!("ic[{i}] bytes: {e:?}"))?;
-                ks.push(pt);
-                offset += 32;
+            let kb = vk.hash_koalabear();
+            let mut kb_bytes = [0u8; 32];
+            for i in 0..8 {
+                kb_bytes[i * 4..(i + 1) * 4].copy_from_slice(&kb[i].as_canonical_u32().to_le_bytes());
             }
-
-            let out = serde_json::json!({
-                "groth16_vk_len": buf.len(),
-                "groth16_vk_hash_prefix_hex": hex::encode(&vk_hash[..4]),
-                "vk_root_hex": hex::encode(*sp1_verifier::VK_ROOT_BYTES),
-                "nr_pubinputs": num_k - 1,
-                "vk_alpha_g1_hex": hex::encode(alpha),
-                "vk_beta_g2_hex": hex::encode(beta),
-                "vk_gamma_g2_hex": hex::encode(gamma),
-                "vk_delta_g2_hex": hex::encode(delta),
-                "vk_ic_hex": ks.iter().map(hex::encode).collect::<Vec<_>>(),
-            });
-            println!("{}", serde_json::to_string_pretty(&out)?);
+            println!("sp1_vkey_koalabear:    0x{}", hex::encode(kb_bytes));
+            println!(
+                "pq_blake3_vk_hash:     0x{}",
+                hex::encode(zk_nanoda_pq_verifier::shrink_spec::PQ_VK_HASH)
+            );
         }
 
         Commands::Execute {
@@ -641,7 +589,6 @@ async fn main() -> Result<()> {
             let proof = match mode {
                 ProofMode::Core => client.prove(&pk, stdin).core().await?,
                 ProofMode::Compressed => client.prove(&pk, stdin).compressed().await?,
-                ProofMode::Groth16 => client.prove(&pk, stdin).groth16().await?,
                 ProofMode::PqBlake3 => unreachable!(),
             };
             let prove_secs = t_prove.elapsed().as_secs_f64();
@@ -680,10 +627,6 @@ async fn main() -> Result<()> {
             print_public_values(&pv);
 
             if let Some(json_path) = json_out {
-                let onchain_proof_hex = match mode {
-                    ProofMode::Groth16 => Some(hex::encode(proof.bytes())),
-                    _ => None,
-                };
                 let summary = serde_json::json!({
                     "mode": format!("{mode:?}").to_lowercase(),
                     "sp1_vkey_hash": vkey_hash,
@@ -695,7 +638,6 @@ async fn main() -> Result<()> {
                     "prove_time_s": prove_secs,
                     "verify_time_s": verify_secs,
                     "proof_file_bytes": proof_file_bytes,
-                    "onchain_groth16_proof_hex": onchain_proof_hex,
                     "public_values_hex": hex::encode(proof.public_values.as_slice()),
                     "public_values": {
                         "version": pv.version,
