@@ -1,0 +1,13 @@
+[package]
+name = "zk-nanoda-solana-verifier"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Zero-copy no_std Solana on-chain public values & bounty settlement verifier for zk-nanoda SP1 proofs"
+
+[features]
+default = ["std"]
+std = ["zk-nanoda-shared/std"]
+
+[dependencies]
+zk-nanoda-shared = { path = "../shared", default-features = false }

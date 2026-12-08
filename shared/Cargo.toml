@@ -1,0 +1,13 @@
+[package]
+name = "zk-nanoda-shared"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Canonical public values ABI and input structures shared across zk-nanoda guest, host, and Solana verifier"
+
+[features]
+default = ["std"]
+std = ["serde/std"]
+
+[dependencies]
+serde = { version = "1.0.228", default-features = false, features = ["derive", "alloc"] }

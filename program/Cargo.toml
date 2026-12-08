@@ -1,0 +1,16 @@
+[package]
+name = "zk-nanoda-program"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[workspace]
+
+[dependencies]
+sp1-zkvm = "6.10.0"
+nanoda_lib = { path = "../vendor/nanoda_lib" }
+zk-nanoda-shared = { path = "../shared" }
+
+[patch.crates-io]
+sha2-v0-10-8 = { git = "https://github.com/sp1-patches/RustCrypto-hashes", package = "sha2", tag = "patch-sha2-0.10.8-sp1-6.10.0" }

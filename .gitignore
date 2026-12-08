@@ -1,0 +1,8 @@
+/target/
+/program/target/
+/lean4export/.lake/
+*.bin
+*.olean
+*.ilean
+*.trace
+/artifacts/
